@@ -11,26 +11,48 @@ from fastapi.responses import Response
 from prometheus_client import Counter, Histogram, generate_latest
 
 
-LOG_DIRECTORY = "/var/log/sre"
-LOG_FILE = os.path.join(LOG_DIRECTORY, "demo.jsonl")
-
-os.makedirs(LOG_DIRECTORY, exist_ok=True)
+LOG_DIRECTORY = os.getenv("LOG_DIRECTORY", "/var/log/sre")
+LOG_FILE = os.getenv("LOG_FILE", os.path.join(LOG_DIRECTORY, "demo.jsonl"))
 
 logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(message)s"
+    level=os.getenv("LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(message)s",
 )
-
 logger = logging.getLogger("demo-service")
 
-file_handler = RotatingFileHandler(
-    LOG_FILE,
-    maxBytes=5 * 1024 * 1024,
-    backupCount=3
-)
-file_handler.setLevel(logging.INFO)
-file_handler.setFormatter(logging.Formatter("%(message)s"))
-logger.addHandler(file_handler)
+
+def configure_file_logging():
+    """Attach rotating JSONL logging when the configured path is writable.
+
+    File logging is optional so importing the ASGI application never depends
+    on a container-only directory being present or writable. The standard
+    stream handler configured by basicConfig remains available as fallback.
+    """
+    if any(isinstance(handler, RotatingFileHandler) for handler in logger.handlers):
+        return
+
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(LOG_FILE)), exist_ok=True)
+        file_handler = RotatingFileHandler(
+            LOG_FILE,
+            maxBytes=5 * 1024 * 1024,
+            backupCount=3,
+            encoding="utf-8",
+        )
+    except OSError as error:
+        logger.warning(
+            "File logging unavailable at %s: %s; using standard output",
+            LOG_FILE,
+            error,
+        )
+        return
+
+    file_handler.setLevel(logging.INFO)
+    file_handler.setFormatter(logging.Formatter("%(message)s"))
+    logger.addHandler(file_handler)
+
+
+configure_file_logging()
 
 app = FastAPI(
     title="SRE Demo Application",
@@ -194,16 +216,16 @@ def reset_failures():
     for key in failure_counts:
         failure_counts[key] = 0
 
-    log_event(
-        "failure_counters_reset",
-        endpoint="/admin/reset",
-        status_code=200
-    )
+        log_event(
+            "failure_counters_reset",
+            endpoint="/admin/reset",
+            status_code=200
+        )
 
-    return {
-        "status": "reset",
-        "failure_counts": failure_counts
-    }
+        return {
+            "status": "reset",
+            "failure_counts": failure_counts
+        }
 
 
 @app.get("/admin/stats")

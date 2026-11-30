@@ -12,7 +12,7 @@ MAX_SEARCH_RESULTS = 30
 
 ALLOWED_EXTENSIONS = {
     ".py", ".txt", ".toml", ".yaml", ".yml",
-    ".json", ".md", ".sql"
+    ".json", ".md", ".sql", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"
 }
 
 SENSITIVE_NAMES = {
@@ -187,7 +187,13 @@ def collect_repository_context(incident):
     incident_type = incident.get("incident_type") or ""
     service = incident.get("service") or ""
 
-    search_term = endpoint or incident_type or service
+    details = incident.get("details") if isinstance(incident.get("details"), dict) else {}
+    if details.get("source") == "playwright-browser-monitor":
+        stack = str(details.get("stack") or "")
+        stack_match = re.search(r"(?:apps/)?[A-Za-z0-9_./-]+\.(?:js|mjs|cjs|ts|mts|cts)(?::\d+)?", stack)
+        search_term = stack_match.group(0).split(":", 1)[0] if stack_match else str(details.get("message") or incident_type or service)[:120]
+    else:
+        search_term = endpoint or incident_type or service
 
     context = {
         "git_status": git_status(),
@@ -204,7 +210,7 @@ def collect_repository_context(incident):
     source_files = []
 
     for relative_path in dict.fromkeys(matching_files):
-        if not relative_path.endswith(".py"):
+        if Path(relative_path).suffix.lower() not in {".py", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"}:
             continue
 
         try:
@@ -223,7 +229,7 @@ def collect_repository_context(incident):
     context["relevant_source_files"] = (
         "\n\n".join(source_files)
         if source_files
-        else "No matching Python source files were found."
+        else "No matching supported application source files were found."
     )
 
     return context

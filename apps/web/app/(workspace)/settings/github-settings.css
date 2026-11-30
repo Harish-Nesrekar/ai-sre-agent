@@ -1,0 +1,56 @@
+.gh-panel { margin-top: 14px; }
+.gh-heading { align-items: flex-start; }
+.gh-heading h2 { display: flex; align-items: center; gap: 9px; margin: 8px 0 5px; }
+.gh-heading h2 svg { color: #a9baff; }
+.gh-heading p { max-width: 650px; font-size: 11px; margin: 0; }
+.gh-heading-actions { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.gh-alert { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 10px; margin: 0 0 13px; font-size: 11px; line-height: 1.5; }
+.gh-alert span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.gh-alert-error { background: #301e29; border: 1px solid #663848; color: #ffb3be; }
+.gh-alert-success { background: #15362d; border: 1px solid #285a4a; color: #8ce3bd; }
+.gh-loading { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 32px 10px; color: #9eacc2; font-size: 12px; }
+.gh-connected { display: flex; align-items: center; gap: 13px; padding: 15px; border: 1px solid #285a4a; background: #102b27; border-radius: 11px; }
+.gh-connected-icon,.gh-connect-icon { display: grid; place-items: center; flex: none; width: 43px; height: 43px; border-radius: 12px; background: #1d2d49; color: #b4c3ff; }
+.gh-connected-main { flex: 1; min-width: 0; }
+.gh-connected-main b,.gh-connected-main small { display: block; overflow-wrap: anywhere; }
+.gh-connected-main b { font-size: 12px; }
+.gh-connected-main small { color: #91a994; font-size: 10px; margin-top: 4px; }
+.gh-repositories { margin-top: 22px; }
+.gh-section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 9px; }
+.gh-section-heading h3,.gh-connect-copy h3 { font-size: 14px; margin: 0 0 5px; }
+.gh-section-heading p { font-size: 10px; margin: 0; }
+.gh-repo-list { border-top: 1px solid #29394f; }
+.gh-repo-row { display: flex; align-items: center; gap: 12px; padding: 12px 3px; border-bottom: 1px solid #29394f; color: #a9baff; }
+.gh-repo-name { flex: 1; min-width: 0; }
+.gh-repo-name b,.gh-repo-name small { display: block; overflow-wrap: anywhere; }
+.gh-repo-name b { color: #dce5f3; font-size: 11px; }
+.gh-repo-name small { color: #8797ae; font-size: 9px; margin-top: 4px; }
+.gh-empty { display: grid; justify-items: center; gap: 7px; padding: 25px 12px; border: 1px dashed #344760; border-radius: 10px; color: #9eacc2; text-align: center; }
+.gh-empty svg { color: #a9baff; }
+.gh-empty b { font-size: 11px; color: #dce5f3; }
+.gh-empty span { font-size: 10px; }
+.gh-add-form,.gh-token-form { display: grid; gap: 9px; }
+.gh-add-form { margin-top: 18px; padding: 15px; border: 1px solid #29394f; background: #0d1725; border-radius: 11px; }
+.gh-add-form label,.gh-token-form label { font-size: 11px; font-weight: 700; color: #c8d3e5; }
+.gh-inline-form { display: flex; align-items: center; gap: 9px; }
+.gh-inline-form input,.gh-token-form input { width: 100%; min-width: 0; height: 42px; padding: 0 12px; border: 1px solid #30415a; border-radius: 9px; outline: none; background: #0c1522; color: #e5edfa; font: inherit; font-size: 11px; }
+.gh-inline-form input:focus,.gh-token-form input:focus { border-color: #8195f7; box-shadow: 0 0 0 3px #7188ef20; }
+.gh-add-form>small,.gh-token-form>small { color: #8797ae; font-size: 9px; line-height: 1.6; }
+.gh-token-form code { color: #c5d2ff; }
+.gh-disconnect-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin-top: 20px; padding-top: 16px; border-top: 1px solid #29394f; }
+.gh-disconnect-row b,.gh-disconnect-row small { display: block; }
+.gh-disconnect-row b { font-size: 11px; }
+.gh-disconnect-row small { color: #8797ae; font-size: 9px; margin-top: 4px; line-height: 1.5; }
+.gh-connect-layout { display: grid; grid-template-columns: minmax(0,1fr) minmax(280px,.9fr); gap: 24px; align-items: start; }
+.gh-connect-copy p { font-size: 11px; margin: 9px 0 15px; }
+.gh-connect-icon { width: 48px; height: 48px; margin-bottom: 15px; }
+.gh-security-note { display: flex; align-items: flex-start; gap: 9px; padding: 11px; border: 1px solid #2b3c56; background: #142137; border-radius: 9px; color: #9eacc2; font-size: 9px; line-height: 1.6; }
+.gh-security-note svg { color: #a9baff; flex: none; }
+.gh-token-form { padding: 16px; border: 1px solid #29394f; background: #0d1725; border-radius: 11px; }
+@media(max-width:760px) {
+  .gh-heading,.gh-connected,.gh-disconnect-row { align-items: flex-start; flex-direction: column; }
+  .gh-connect-layout { grid-template-columns: 1fr; gap: 17px; }
+  .gh-inline-form { align-items: stretch; flex-direction: column; }
+  .gh-inline-form .button { width: 100%; }
+  .gh-section-heading { flex-direction: column; }
+}

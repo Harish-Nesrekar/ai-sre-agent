@@ -6,5 +6,5 @@ RUN apt-get update \
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY main.py repository_tools.py ./
+COPY main.py repository_tools.py worker_patch_submit.py ./
 CMD ["python", "main.py"]

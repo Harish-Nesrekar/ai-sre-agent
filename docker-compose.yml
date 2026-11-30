@@ -17,34 +17,41 @@ services:
       timeout: 3s
       retries: 20
 
-  redis:
-    networks: [app-network]
-    image: redis:7-alpine
-    restart: unless-stopped
-    ports:
-      - "6380:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
   api:
-    networks: [app-network]
+    networks:
+      app-network:
+        gw_priority: 1
+      monitor-network: {}
     build:
       context: ./apps/api
       dockerfile: Dockerfile
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://sre_user:${POSTGRES_PASSWORD:-local_dev_password}@postgres:5432/sre_demo
-      REDIS_URL: redis://redis:6379/0
-      STAGING_BASE_URL: ${STAGING_BASE_URL:-}
+      STAGING_CONTROLLER_URL: http://staging-controller:9100
+      STAGING_CONTROLLER_TOKEN: ${STAGING_CONTROLLER_TOKEN:-}
+      JWT_SECRET: ${JWT_SECRET:-}
+      SESSION_SIGNING_SECRET: ${SESSION_SIGNING_SECRET:-}
+      SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-28800}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      API_PUBLIC_URL: ${API_PUBLIC_URL:-http://localhost:8000}
+      APPROVAL_MODE: ${APPROVAL_MODE:-dual}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
+      DETECTOR_INGEST_TOKEN: ${DETECTOR_INGEST_TOKEN:-}
+      DETECTOR_WORKSPACE_ID: ${DETECTOR_WORKSPACE_ID:-}
+      GITHUB_ENCRYPTION_KEY: ${GITHUB_ENCRYPTION_KEY:-}
+      WORKER_API_TOKEN: ${WORKER_API_TOKEN:-}
+      BROWSER_MONITOR_TOKEN: ${BROWSER_MONITOR_TOKEN:-}
     ports:
       - "8000:8000"
     depends_on:
       postgres:
-        condition: service_healthy
-      redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
@@ -52,6 +59,19 @@ services:
       timeout: 5s
       retries: 12
       start_period: 15s
+
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
 
   demo:
     networks: [app-network]
@@ -79,6 +99,33 @@ services:
     command: ["python", "-c", "import time; time.sleep(2147483)"]
     restart: unless-stopped
 
+  sandbox-javascript:
+    networks: [sandbox-network]
+    image: ai-sre-sandbox-javascript:latest
+    build:
+      context: ./sandbox/executor-javascript
+      dockerfile: Dockerfile
+    command: ["sleep", "2147483"]
+    restart: unless-stopped
+
+  sandbox-typescript:
+    networks: [sandbox-network]
+    image: ai-sre-sandbox-typescript:latest
+    build:
+      context: ./sandbox/executor-typescript
+      dockerfile: Dockerfile
+    command: ["sleep", "2147483"]
+    restart: unless-stopped
+
+  sandbox-java:
+    networks: [sandbox-network]
+    image: ai-sre-sandbox-java:latest
+    build:
+      context: ./sandbox/executor-java
+      dockerfile: Dockerfile
+    command: ["sleep", "2147483"]
+    restart: unless-stopped
+
   sandbox-runner:
     networks: [sandbox-network]
     build:
@@ -86,12 +133,21 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     environment:
-      SANDBOX_IMAGE: ai-sre-sandbox-base:latest
+      SANDBOX_IMAGE_PYTHON: ai-sre-sandbox-base:latest
+      SANDBOX_IMAGE_JAVASCRIPT: ai-sre-sandbox-javascript:latest
+      SANDBOX_IMAGE_TYPESCRIPT: ai-sre-sandbox-typescript:latest
+      SANDBOX_IMAGE_JAVA: ai-sre-sandbox-java:latest
       SANDBOX_RUNNER_TOKEN: ${SANDBOX_RUNNER_TOKEN:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
       sandbox-base:
+        condition: service_started
+      sandbox-javascript:
+        condition: service_started
+      sandbox-typescript:
+        condition: service_started
+      sandbox-java:
         condition: service_started
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/health', timeout=3)"]
@@ -100,8 +156,34 @@ services:
       retries: 12
       start_period: 10s
 
+  staging-controller:
+    networks: [app-network]
+    build:
+      context: ./staging_controller
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      STAGING_CONTROLLER_TOKEN: ${STAGING_CONTROLLER_TOKEN:-}
+      STAGING_API_URL: http://api:8000
+      STAGING_STATE_PATH: /var/lib/staging/state.sqlite3
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - staging_state:/var/lib/staging
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9100/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
   worker:
-    networks: [app-network, sandbox-network]
+    networks:
+      app-network:
+        gw_priority: 1
+      sandbox-network: {}
     build:
       context: ./apps/worker
       dockerfile: Dockerfile
@@ -115,7 +197,6 @@ services:
       - demo_logs:/var/log/sre:ro
     environment:
       DATABASE_URL: postgresql://sre_user:${POSTGRES_PASSWORD:-local_dev_password}@postgres:5432/sre_demo
-      REDIS_URL: redis://redis:6379/0
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
       GEMINI_FALLBACK_MODEL: ${GEMINI_FALLBACK_MODEL:-}
@@ -123,17 +204,16 @@ services:
       GEMINI_RETRY_BASE_SECONDS: ${GEMINI_RETRY_BASE_SECONDS:-2}
       TASK_MAX_ATTEMPTS: ${TASK_MAX_ATTEMPTS:-3}
       TASK_RETRY_BASE_SECONDS: ${TASK_RETRY_BASE_SECONDS:-15}
+      TASK_LEASE_SECONDS: ${TASK_LEASE_SECONDS:-900}
+      TASK_HEARTBEAT_SECONDS: ${TASK_HEARTBEAT_SECONDS:-45}
       DEMO_METRICS_URL: http://demo:8000/metrics
       SANDBOX_URL: http://sandbox-runner:9000
       SANDBOX_RUNNER_TOKEN: ${SANDBOX_RUNNER_TOKEN:-}
-      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
-      GITHUB_REPOSITORY: ${GITHUB_REPOSITORY:-}
-      STAGING_BASE_URL: ${STAGING_BASE_URL:-}
+      WORKER_API_TOKEN: ${WORKER_API_TOKEN:-}
+      INTERNAL_API_URL: http://api:8000
       GIT_OPTIONAL_LOCKS: "0"
     depends_on:
       postgres:
-        condition: service_healthy
-      redis:
         condition: service_healthy
       api:
         condition: service_healthy
@@ -142,6 +222,41 @@ services:
       sandbox-runner:
         condition: service_healthy
 
+  egress-proxy:
+    image: ubuntu/squid:latest
+    restart: unless-stopped
+    networks:
+      egress-network:
+        gw_priority: 1
+      monitor-network: {}
+    volumes:
+      - ./egress-proxy/squid.conf:/etc/squid/squid.conf:ro
+
+  browser-monitor:
+    networks: [monitor-network]
+    build:
+      context: ./apps/browser-monitor
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      BROWSER_MONITOR_API_URL: http://api:8000
+      BROWSER_MONITOR_TOKEN: ${BROWSER_MONITOR_TOKEN:-}
+      BROWSER_MONITOR_POLL_SECONDS: ${BROWSER_MONITOR_POLL_SECONDS:-60}
+      BROWSER_MONITOR_RECOVERY_POLLS: ${BROWSER_MONITOR_RECOVERY_POLLS:-3}
+      BROWSER_MONITOR_TIMEOUT_MS: ${BROWSER_MONITOR_TIMEOUT_MS:-20000}
+      BROWSER_MONITOR_STATE_PATH: /var/lib/browser-monitor/state.sqlite3
+      BROWSER_MONITOR_EGRESS_PROXY: http://egress-proxy:3128
+    volumes:
+      - browser_monitor_state:/var/lib/browser-monitor
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 256
+    depends_on:
+      api:
+        condition: service_healthy
+      egress-proxy:
+        condition: service_started
+
   detector:
     networks: [app-network]
     build:
@@ -149,10 +264,20 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     environment:
-      DEMO_METRICS_URL: http://demo:8000/metrics
-      INCIDENT_API_URL: http://api:8000/incidents
+      INCIDENT_API_URL: http://api:8000/incidents/events
+      DETECTOR_INGEST_TOKEN: ${DETECTOR_INGEST_TOKEN:-}
+      MONITORED_TARGETS_JSON: ${MONITORED_TARGETS_JSON:-}
+      DEMO_BASE_URL: http://demo:8000
       POLL_INTERVAL_SECONDS: ${DETECTOR_POLL_INTERVAL_SECONDS:-5}
       SLOW_REQUEST_THRESHOLD_SECONDS: ${SLOW_REQUEST_THRESHOLD_SECONDS:-2}
+      ERROR_RATE_THRESHOLD: ${ERROR_RATE_THRESHOLD:-0.05}
+      MIN_REQUESTS_FOR_ERROR_RATE: ${MIN_REQUESTS_FOR_ERROR_RATE:-10}
+      RECOVERY_POLLS: ${DETECTOR_RECOVERY_POLLS:-3}
+      DETECTOR_REQUEST_TIMEOUT_SECONDS: ${DETECTOR_REQUEST_TIMEOUT_SECONDS:-5}
+      DETECTOR_STATE_PATH: /var/lib/sre-detector/state.sqlite3
+      DETECTOR_OUTBOX_BATCH_SIZE: ${DETECTOR_OUTBOX_BATCH_SIZE:-50}
+    volumes:
+      - detector_state:/var/lib/sre-detector
     depends_on:
       demo:
         condition: service_healthy
@@ -162,6 +287,9 @@ services:
 volumes:
   postgres_data:
   demo_logs:
+  detector_state:
+  staging_state:
+  browser_monitor_state:
 
 networks:
   app-network:
@@ -169,3 +297,8 @@ networks:
   sandbox-network:
     driver: bridge
     internal: true
+  monitor-network:
+    driver: bridge
+    internal: true
+  egress-network:
+    driver: bridge

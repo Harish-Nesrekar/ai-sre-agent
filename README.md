@@ -1,81 +1,76 @@
 # AI SRE Agent
 
-An AI-assisted Site Reliability Engineering workflow that detects demo-service incidents, gathers evidence, investigates likely root causes with Google Gemini, generates reproduction tests, verifies them in an isolated Docker container, proposes a code patch, and opens a GitHub pull request for human review.
+An AI-assisted Site Reliability Engineering workflow for detecting application and browser incidents, investigating root causes with Google Gemini, validating candidate repairs in isolated sandboxes, and opening GitHub pull requests for human review.
 
-**The agent never merges pull requests or deploys code.** Staging verification is a separate health check after a human has deployed an approved change.
+**The agent never merges a pull request or deploys to production.** After the configured approval gate passes, it can deploy the supported demo-service PR to an isolated local staging container and restore a previously verified staging revision.
 
-## Implemented workflow
+## Phase 3 capabilities
 
-- FastAPI incident/task API, PostgreSQL persistence and Redis queues.
-- Demo FastAPI service with `/demo/crash`, `/demo/database`, `/demo/slow` and `/demo/ok`.
-- Metrics-based detector and structured JSON application logs.
-- Gemini investigation with bounded retries and optional fallback model.
-- Read-only Git history/source inspection.
-- Constrained reproduction-test validation and isolated Docker execution.
-- Gemini-generated patch for reproducible HTTP 4xx/5xx demo incidents.
-- Patch verification before GitHub branch/PR creation.
-- Optional staging `/health` verification and evaluation summary.
+- FastAPI API with PostgreSQL persistence, Redis-backed task delivery, task leases and workspace isolation.
+- Metrics-based detector for the demo service.
+- Playwright browser monitor with durable SQLite incident/outbox state, target-specific polling intervals and consecutive-healthy-poll recovery.
+- Browser monitor network isolation with HTTPS-only Squid egress proxy and private/reserved destination blocking.
+- Gemini investigation using incident metrics/logs and workspace-registered GitHub source snapshots.
+- Immutable GitHub source discovery bound to the default-branch commit SHA and per-file SHA-256, with high-confidence credential material excluded from AI source context.
+- Exact browser stack-to-source path correlation before browser-code repair is eligible.
+- Python, JavaScript and TypeScript regression-test execution in disposable, network-disabled Docker sandboxes.
+- GitHub patch submission only after sandbox success, with live task-lease, repository-registration, base-SHA and source-digest revalidation.
+- GitHub PR synchronization and approval tied to the exact current PR head SHA.
+- Configurable `APPROVAL_MODE=dual|solo`; dashboard approval is required in both modes. Dual additionally requires an independent GitHub approval and blocks current-commit change requests.
+- Local staging deployment and rollback for the narrowly supported demo-service PR shape.
+- Audit history and deployment status in the dashboard.
 
-The automated patch scope is intentionally limited to `apps/demo/main.py` and demo HTTP 4xx/5xx endpoints. This is a hackathon prototype, not a general-purpose production repair agent.
+## Explicit support boundaries
+
+- Automatic browser repair supports `.js`, `.mjs`, `.cjs`, `.ts`, `.mts` and `.cts` files only when the browser stack/message identifies an exact file in the registered repository snapshot.
+- Automatic HTTP repair is limited to the supported demo success endpoint and its maintained regression contract.
+- JSX/TSX, arbitrary npm dependencies, arbitrary project build systems, infrastructure-only failures and uncorrelated browser events are not automatically patched.
+- The local staging controller currently accepts exactly one modified file: `apps/demo/main.py`. JavaScript/TypeScript browser-repair PRs can be proposed and reviewed, but are not deployable through this demo-only staging controller.
+- Sandbox and staging containers are local verification environments, not hardened hostile multi-tenant execution infrastructure.
 
 ## Requirements
 
-- Docker Desktop with Docker Compose v2.
+- Docker Desktop with Docker Compose v2.33.1 or newer.
 - Google Gemini API key.
-- GitHub repository/token only if automatic PR creation is desired.
+- GitHub OAuth app if using GitHub sign-in; a workspace GitHub integration with permission to read repository content and create branches/pull requests if using automated PR creation.
+- Google OAuth app if using Google sign-in.
 
 ## 1. Configure environment
 
-If `.env` does not exist yet, create it from the example:
+Create `.env` once:
 
 ```bash
 cp .env.example .env
 ```
 
-If you already have a working `.env`, **do not overwrite it**. Keep your existing Gemini key and add any optional variables you need from `.env.example`.
+If a working `.env` already exists, do not overwrite it. Add only the missing settings.
 
-Set the required values in `.env`:
+Generate separate high-entropy values for `POSTGRES_PASSWORD`, `JWT_SECRET`, `SESSION_SIGNING_SECRET`, `WORKER_API_TOKEN`, `SANDBOX_RUNNER_TOKEN`, `DETECTOR_INGEST_TOKEN`, `BROWSER_MONITOR_TOKEN` and `STAGING_CONTROLLER_TOKEN` (for example, `openssl rand -hex 32`). The `local_dev_password` fallback is retained only for an existing local demo volume; never use it outside local development. Generate `GITHUB_ENCRYPTION_KEY` as a Fernet key with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Do not reuse one secret across services.
+
+Set at least:
 
 ```env
-GEMINI_API_KEY=your_real_key
+GEMINI_API_KEY=your_real_gemini_key
 GEMINI_MODEL=gemini-3.5-flash-lite
+APPROVAL_MODE=dual
 ```
 
-Do not commit `.env`.
+Configure Google/GitHub OAuth callback URLs using `API_PUBLIC_URL`, then connect GitHub and register the target repository in the dashboard. The application uses encrypted workspace-scoped GitHub credentials; do not add a global GitHub PAT to `.env`.
 
-Optional GitHub PR automation:
+Set `DETECTOR_WORKSPACE_ID` to the UUID of the workspace that owns the enabled browser-monitor targets and registered repository. Keep browser targets disabled until the proxy/network checks in `docs/PHASE3_RUNBOOK.md` pass.
 
-```env
-GITHUB_TOKEN=your_github_token
-GITHUB_REPOSITORY=Harish-Nesrekar/ai-sre-agent
-```
-
-The token needs repository Contents read/write and Pull requests read/write permissions. Do not grant administration or Actions permissions unless separately required.
-
-Optional staging verification:
-
-```env
-STAGING_BASE_URL=https://your-staging-host
-```
-
-The worker checks `STAGING_BASE_URL/health`; it does not deploy anything.
-
-## 2. Start the complete stack
+## 2. Start and verify the stack
 
 From the repository root:
 
 ```bash
-docker compose up --build -d
-```
-
-The first build may take several minutes because it builds the isolated sandbox image and installs dependencies.
-
-```bash
+docker compose config -q
+docker compose build
+docker compose up -d
 docker compose ps
-docker compose logs --tail=80 api demo detector sandbox-runner worker
 ```
 
-## 3. Verify readiness
+Readiness checks:
 
 ```bash
 curl http://localhost:8000/health/ready
@@ -83,115 +78,73 @@ curl http://localhost:8001/health
 curl http://localhost:8000/evaluation/summary
 ```
 
-Expected API readiness:
+The API is exposed on port 8000, the demo service on port 8001, and the web dashboard on port 3000. The sandbox runner and staging controller are internal-only services; do not publish their ports.
 
-```json
-{"status":"ready","database":"connected","redis":"connected"}
-```
-
-The sandbox runner is internal-only at `http://sandbox-runner:9000`.
-
-## 4. Trigger an incident
+## 3. Trigger and investigate a demo incident
 
 ```bash
 curl http://localhost:8001/demo/ok
 curl -i http://localhost:8001/demo/crash
-```
-
-The detector polls metrics every five seconds. It should create an incident and enqueue an investigation.
-
-```bash
 docker compose logs -f detector worker
-curl http://localhost:8000/incidents
 ```
 
-Copy an incident UUID and inspect it:
+Inspect incidents and investigation results in the dashboard or API. Repeated active detector events update an open incident; they do not resolve it. A resolved event closes the incident, and a reopened incident queues a new investigation.
+
+## 4. Browser monitoring
+
+1. Connect GitHub and register the repository in the workspace.
+2. Create an HTTPS monitoring target for a public site you control.
+3. Keep the target disabled while validating proxy ACLs and Docker network isolation.
+4. Enable the target only after the checks in `docs/PHASE3_RUNBOOK.md` pass.
+
+The monitor records page errors, console errors and navigation failures separately. Automatic repair is blocked unless the browser stack/message maps to an exact JavaScript/TypeScript path and executable line/column in a SHA-256-verified registered-repository snapshot. Explicit intentional bug/failure/simulation comments override an AI claim of a genuine defect.
+
+## 5. GitHub repair workflow
+
+A verified repair follows this sequence:
+
+1. Worker claims a workspace-scoped task lease.
+2. API discovers eligible source files from the registered repository's default-branch commit.
+3. Gemini proposes a patch and a language-matched regression test.
+4. The sandbox runs the test with no network and bounded resources.
+5. API rechecks the live task lease, repository registration, default-branch SHA and original source digest.
+6. API creates or reuses a GitHub branch and opens a PR.
+
+The agent never approves or merges PRs. Review the diff and CI results before taking any human approval action.
+
+## 6. Approval modes and local staging
+
+Set one mode in `.env`:
+
+```env
+APPROVAL_MODE=dual
+```
+
+- `dual` (default): exact current PR head SHA, independent GitHub approval from someone other than the PR author, and dashboard approval are required. A current-commit change request blocks deployment.
+- `solo`: exact current PR head SHA and explicit dashboard owner confirmation are required. The system records that independent GitHub review did not occur.
+
+After approval, use the dashboard's Request staging action. The staging controller independently rechecks the PR head and GitHub review before and after container startup. It builds the source with a fixed Dockerfile, starts a non-root, network-isolated container, and verifies `/health` plus `/demo/ok`. Only the supported single-file `apps/demo/main.py` PR shape is accepted.
+
+The dashboard's rollback action restores a previously verified healthy staging revision. This is local staging recovery, not production rollback.
+
+## 7. Tests and documentation
 
 ```bash
-curl http://localhost:8000/incidents/INCIDENT_UUID/investigation
+python -m compileall -q apps tests staging_controller sandbox
+python -m pytest -q
+docker compose config -q
 ```
 
-Transient Gemini 408/429/5xx errors are retried with bounded backoff. If Gemini remains unavailable, the task is delayed and retried up to the configured task limit.
+See:
+- `docs/PHASE3_RUNBOOK.md` — deployment and live acceptance checklist.
+- `docs/PHASE3_IMPLEMENTATION_STATUS.md` — implementation and validation status.
+- `docs/PROJECT_SPEC.md` — system scope and architecture.
 
-## 5. GitHub pull requests
+## Security boundaries
 
-Before enabling PR creation:
-
-1. Commit and push the project baseline to the configured GitHub repository.
-2. Set `GITHUB_TOKEN` and `GITHUB_REPOSITORY` in `.env`.
-3. Restart the stack with `docker compose up --build -d`.
-
-For a reproduced supported HTTP error, Gemini proposes a replacement `apps/demo/main.py` and a test expecting the endpoint to return HTTP 200. The worker runs that test in the sandbox. Only a passing patch test can create a branch and pull request.
-
-Review every generated diff and CI result. The agent does not approve, merge or deploy PRs.
-
-Without GitHub configuration, investigation and sandbox verification still work; PR creation is reported as not configured.
-
-## 6. Staging verification
-
-After a human has reviewed, merged and deployed a fix to staging:
-
-```bash
-curl -X POST http://localhost:8000/incidents/INCIDENT_UUID/verify-staging
-```
-
-The worker checks `STAGING_BASE_URL/health` and stores the result. This is a health check only; it does not deploy or roll back.
-
-## 7. Evaluation
-
-```bash
-curl http://localhost:8000/evaluation/summary
-```
-
-The response reports incident count, completed investigations, reproduction tests passed, verified patches, created PRs and task outcomes. Root-cause accuracy requires human-labelled ground truth; the API does not invent an accuracy score.
-
-## API endpoints
-
-| Method | Endpoint | Purpose |
-|---|---|---|
-| GET | `/health` | API liveness |
-| GET | `/health/ready` | PostgreSQL and Redis readiness |
-| GET | `/incidents` | Recent incidents |
-| POST | `/incidents` | Create an incident |
-| GET | `/incidents/{id}/investigation` | Investigation/workflow result |
-| POST | `/incidents/{id}/verify-staging` | Queue staging health check |
-| GET | `/tasks/{id}` | Task status/result |
-| GET | `/evaluation/summary` | Evaluation counters |
-| GET | `/metrics` | Prometheus metrics |
-
-API docs: <http://localhost:8000/docs>
-Demo docs: <http://localhost:8001/docs>
-
-## Troubleshooting
-
-```bash
-docker compose logs --tail=150
-docker compose logs --tail=100 worker
-docker compose exec redis redis-cli LLEN sre:task_queue
-docker compose exec redis redis-cli LLEN sre:task_processing
-docker compose exec redis redis-cli ZCARD sre:task_delayed
-```
-
-Rebuild after source changes:
-
-```bash
-docker compose up --build -d
-```
-
-If you change `POSTGRES_PASSWORD` after the database volume is initialized, PostgreSQL retains the old password in that volume. For a disposable local demo only:
-
-```bash
-docker compose down -v
-docker compose up --build -d
-```
-
-**Warning:** `docker compose down -v` permanently deletes local PostgreSQL data.
-
-## Security boundaries and limitations
-
-- Sandbox containers have no network, run as UID 10001, drop Linux capabilities and have memory/CPU/PID limits.
-- The sandbox runner mounts the Docker socket. Docker socket access is effectively host-level control. Keep the runner private to the Compose network and never expose port 9000 publicly.
-- This sandbox is for constrained hackathon-generated code, not hostile multi-tenant code or a hardened adversarial execution boundary.
-- Repository source is mounted read-only. GitHub writes occur only after a passing sandbox test.
-- No automatic merge, production deployment or rollback is performed.
-- Automatic patching currently supports reproducible HTTP 4xx/5xx demo incidents. Slow-request and infrastructure-only incidents are investigated but not automatically patched.
+- GitHub credentials are decrypted and used only by the API process. The worker receives immutable source snapshots; the Docker-socket-enabled staging controller receives only the bounded staging source through an authenticated API callback, never a GitHub token.
+- Repository discovery and patch submission are workspace-scoped and SHA-bound.
+- Sandbox jobs run in disposable, non-root containers with no network, dropped capabilities and resource limits.
+- The sandbox runner and staging controller mount the Docker socket. Docker socket access is effectively host-level control. Keep both services private to the Compose network and never expose their ports publicly. The staging controller authenticates to the API with `STAGING_CONTROLLER_TOKEN`; it does not receive workspace GitHub credentials.
+- Browser monitoring has no direct public network route; Chromium uses the dedicated egress proxy. Verify the proxy ACLs in the deployed environment before enabling targets.
+- No automatic merge or production deployment is performed.

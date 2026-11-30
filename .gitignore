@@ -259,3 +259,7 @@ node_modules/
 .next/
 out/
 *.tsbuildinfo
+
+# Keep the Next.js application source directory named lib.
+!/apps/web/lib/
+!/apps/web/lib/**

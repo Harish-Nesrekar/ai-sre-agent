@@ -6,7 +6,7 @@ An AI-assisted Site Reliability Engineering workflow for detecting application a
 
 ## Phase 3 capabilities
 
-- FastAPI API with PostgreSQL persistence, Redis-backed task delivery, task leases and workspace isolation.
+- FastAPI API with PostgreSQL persistence, a durable PostgreSQL task outbox, task leases and workspace isolation.
 - Metrics-based detector for the demo service.
 - Playwright browser monitor with durable SQLite incident/outbox state, target-specific polling intervals and consecutive-healthy-poll recovery.
 - Browser monitor network isolation with HTTPS-only Squid egress proxy and private/reserved destination blocking.
